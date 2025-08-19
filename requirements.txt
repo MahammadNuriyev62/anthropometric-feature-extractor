@@ -1,0 +1,6 @@
+ipykernel
+matplotlib
+numpy
+pillow
+pillow-heif
+pyexiftool
