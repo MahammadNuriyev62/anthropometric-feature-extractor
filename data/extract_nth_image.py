@@ -48,4 +48,13 @@ def extract_nth_image(base_folder="images", output_folder="25_degrees_rotation",
 # or provide the full path to your "images" folder.
 # TODO - pass dict with folder names and image order as arguments and create all folders at once
 
-extract_nth_image()
+# dict with folder name as key and image order as value
+folders_to_extract = {
+    "right_images": 0,
+    "25_degrees_rotation": 4,
+    "50_degrees_rotation": 9,
+    "left_images": 71,
+}
+
+for folder, order in folders_to_extract.items():
+    extract_nth_image(output_folder=folder, image_order=order)
