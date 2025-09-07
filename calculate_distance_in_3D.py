@@ -76,6 +76,7 @@ class Point3DDistanceCalculator:
         # The intrinsics are originally for the full resolution RGB image
         scale_x = self.target_size / self.original_rgb_w
         scale_y = self.target_size / self.original_rgb_h
+        print(f"Scaling intrinsics by (x: {scale_x:.4f}, y: {scale_y:.4f})")
         self.fx = intrinsics_original[0, 0] * scale_x
         self.fy = intrinsics_original[1, 1] * scale_y
         self.cx = intrinsics_original[0, 2] * scale_x
