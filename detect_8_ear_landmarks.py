@@ -51,7 +51,7 @@ class EarLandmarkDetector:
         all_landmarks = []
 
         # Step 1: Detect ear bounding boxes
-        ear_results = self.ear_detector(image_bgr)
+        ear_results = self.ear_detector(image_bgr, seed=42)
 
         for result in ear_results:
             boxes = result.boxes
@@ -66,7 +66,7 @@ class EarLandmarkDetector:
                         ear_crop = image_bgr[y1:y2, x1:x2]
 
                         # Step 2: Detect keypoints on cropped ear
-                        keypoint_results = self.keypoint_detector(ear_crop)
+                        keypoint_results = self.keypoint_detector(ear_crop, seed=42)
 
                         for kp_result in keypoint_results:
                             if kp_result.keypoints is not None:
@@ -249,7 +249,7 @@ class EarMeasurementVisualizer:
 
 
 def process_heic_with_3d_measurements(
-    image_path: str,
+    heic_image: Heic3DImage,
     ear_model_path: str = "./outputs/ear_detection_model.pt",
     keypoint_model_path: str = "./outputs/ear_keypoint_detection_model.pt",
     output_path: Optional[str] = None,
@@ -268,11 +268,7 @@ def process_heic_with_3d_measurements(
     Returns:
         Tuple of (landmarks, 3D distances)
     """
-    print(f"Processing: {image_path}")
     print(f"Using device: {device}")
-
-    # Load HEIC image with depth data
-    heic_image = Heic3DImage(image_path)
     print(f"Loaded: {heic_image}")
 
     # Get BGR image for detection
@@ -333,36 +329,57 @@ def main():
     results = []
 
     for image_paths, anthropometrics in dataset:
-        image_path = image_paths[0]
-        subject = image_path.parent.name
+        left_image_path = image_paths[0]
+        right_image_path = image_paths[2]  # type: ignore
+        subject = left_image_path.parent.name
 
         try:
             # Process image
-            landmarks, distances_3d = process_heic_with_3d_measurements(
-                str(image_path),
+            landmarks_left, distances_3d_left = process_heic_with_3d_measurements(
+                Heic3DImage(left_image_path),
                 visualize=False,  # Set to True if you want to see each image
             )
 
-            # Extract measurements for right ear (first detected ear)
-            if distances_3d and distances_3d[0]["distances"]:
-                measurements = [
+            landmarks_right, distances_3d_right = process_heic_with_3d_measurements(
+                Heic3DImage(right_image_path, flip_horizontally=True),
+                visualize=False,  # Set to True if you want to see each image
+            )
+
+            # Extract measurements for left ear (first detected ear)
+            if (
+                distances_3d_left
+                and distances_3d_left[0]["distances"]
+                and distances_3d_right
+                and distances_3d_right[0]["distances"]
+            ):
+                measurements_left = [
                     dist_info["distance_m"]
-                    for dist_info in distances_3d[0]["distances"].values()
+                    for dist_info in distances_3d_left[0]["distances"].values()
+                ]
+                measurements_right = [
+                    dist_info["distance_m"]
+                    for dist_info in distances_3d_right[0]["distances"].values()
                 ]
 
                 result = {
                     "subject": subject,
-                    "p1_right": measurements[0],
-                    "p2_right": measurements[1],
-                    "p3_right": measurements[2],
-                    "p4_right": measurements[3],
-                    "p5_right": measurements[4],
-                    "ground_truth": anthropometrics[6:11].tolist(),
+                    "p1_left": measurements_left[0],
+                    "p2_left": measurements_left[1],
+                    "p3_left": measurements_left[2],
+                    "p4_left": measurements_left[3],
+                    "p5_left": measurements_left[4],
+                    "p1_right": measurements_right[0],
+                    "p2_right": measurements_right[1],
+                    "p3_right": measurements_right[2],
+                    "p4_right": measurements_right[3],
+                    "p5_right": measurements_right[4],
+                    "ground_truth": anthropometrics.tolist(),
                 }
                 results.append(result)
 
                 # Save to JSONL
-                with open("results.jsonl", "a") as f:
+                with open("./results.jsonl", "a") as f:
+                    print("HELLO", results)
                     f.write(json.dumps(result) + "\n")
 
                 print(f"Processed {subject} successfully")

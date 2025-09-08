@@ -27,7 +27,7 @@ class Heic3DImage:
     Attributes are loaded immediately - no lazy loading with None values.
     """
 
-    def __init__(self, image_path: str | Path):
+    def __init__(self, image_path: str | Path, flip_horizontally: bool = False):
         """
         Initialize the Heic3DImage with all data loaded immediately.
 
@@ -49,6 +49,11 @@ class Heic3DImage:
 
         self._rgb_original, self._disparity_raw = self._load_image_and_depth()
         self._depth_original = self._compute_depth_from_disparity()
+
+        if flip_horizontally:
+            self._rgb_original = np.fliplr(self._rgb_original)
+            self._disparity_raw = np.fliplr(self._disparity_raw)
+            self._depth_original = np.fliplr(self._depth_original)
 
         # Store dimensions
         self._rgb_height, self._rgb_width = self._rgb_original.shape[:2]
@@ -213,19 +218,9 @@ class Heic3DImage:
         x: float,
         y: float,
         image_size: Optional[Tuple[int, int]] = None,
-        use_bilinear_interpolation: bool = True,
     ) -> Tuple[np.ndarray, float]:
         """
         Convert pixel coordinates to 3D point using camera intrinsics and depth.
-
-        Args:
-            x, y: Pixel coordinates in the image
-            image_size: (width, height) of the image coordinates are from.
-                       If None, assumes original RGB size.
-            use_bilinear_interpolation: If True, use bilinear interpolation for depth
-
-        Returns:
-            Tuple of (3D point as numpy array [X, Y, Z], depth value at pixel)
         """
         if image_size is None:
             image_size = (self._rgb_width, self._rgb_height)
@@ -239,18 +234,18 @@ class Heic3DImage:
         # Get scaled intrinsics
         intrinsics = self.get_camera_intrinsics_scaled(image_size)
 
-        # Map to depth image coordinates
-        depth_x = x * self._depth_width / img_width
-        depth_y = y * self._depth_height / img_height
-
-        # Get depth value
-        if use_bilinear_interpolation:
-            z = self._bilinear_interpolate_depth(depth_x, depth_y)
-        else:
-            # Simple nearest neighbor
-            depth_x_int = int(np.clip(depth_x, 0, self._depth_width - 1))
-            depth_y_int = int(np.clip(depth_y, 0, self._depth_height - 1))
+        # Get depth at the specified resolution
+        if image_size == (self._depth_width, self._depth_height):
+            # Original resolution - direct lookup
+            depth_x_int = int(x)
+            depth_y_int = int(y)
             z = self._depth_original[depth_y_int, depth_x_int]
+        else:
+            # Different resolution - use resized depth
+            depth_resized = self.get_depth_resized(image_size)
+            x_int = int(x)
+            y_int = int(y)
+            z = depth_resized[y_int, x_int]
 
         # Convert to 3D using pinhole camera model
         X = (x - intrinsics["cx"]) * z / intrinsics["fx"]
@@ -258,34 +253,6 @@ class Heic3DImage:
         Z = z
 
         return np.array([X, Y, Z]), z
-
-    def _bilinear_interpolate_depth(self, x: float, y: float) -> float:
-        """Bilinear interpolation for depth value."""
-        # Get integer coordinates
-        x0 = int(np.floor(x))
-        x1 = min(x0 + 1, self._depth_width - 1)
-        y0 = int(np.floor(y))
-        y1 = min(y0 + 1, self._depth_height - 1)
-
-        # Get fractional parts
-        fx = x - x0
-        fy = y - y0
-
-        # Get depth values at corners
-        d00 = self._depth_original[y0, x0]
-        d01 = self._depth_original[y0, x1]
-        d10 = self._depth_original[y1, x0]
-        d11 = self._depth_original[y1, x1]
-
-        # Handle NaN values
-        if np.isnan(d00) or np.isnan(d01) or np.isnan(d10) or np.isnan(d11):
-            # Fallback to nearest valid depth
-            return self._depth_original[int(np.round(y)), int(np.round(x))]
-
-        # Bilinear interpolation
-        d0 = d00 * (1 - fx) + d01 * fx
-        d1 = d10 * (1 - fx) + d11 * fx
-        return d0 * (1 - fy) + d1 * fy
 
     def calculate_distance_3d(self, p1: np.ndarray, p2: np.ndarray) -> float:
         """
