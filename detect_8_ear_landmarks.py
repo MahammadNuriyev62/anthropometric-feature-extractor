@@ -4,12 +4,12 @@ Refactored Ear Landmark Detector using the Heic3DImage class.
 Cleaner implementation with better separation of concerns.
 """
 
+from src.heic_3d_image import Heic3DImage
 from ultralytics import YOLO
 import cv2
 import numpy as np
 import torch
 import json
-from src.heic_3d_image import Heic3DImage
 from src.dataset import Dataset, InputImageSet
 from typing import List, Dict, Optional, Tuple
 
@@ -24,6 +24,10 @@ elif torch.cuda.is_available():
 else:
     print("No GPU acceleration available, using CPU.")
     device = "cpu"
+
+
+# fmt: off
+SKIP = ['P0001', 'P0002', 'P0003', 'P0005', 'P0006', 'P0007', 'P0008', 'P0009', 'P0010', 'P0011', 'P0012', 'P0018', 'P0020', 'P0021', 'P0022', 'P0025', 'P0026', 'P0027', 'P0028', 'P0029', 'P0030', 'P0031', 'P0032', 'P0033', 'P0034', 'P0035', 'P0037', 'P0038', 'P0039', 'P0040', 'P0049', 'P0051', 'P0055', 'P0056', 'P0060', 'P0061', 'P0062', 'P0065', 'P0066', 'P0067', 'P0068', 'P0071', 'P0073', 'P0074', 'P0075', 'P0076', 'P0077', 'P0078', 'P0079', 'P0081', 'P0083', 'P0085', 'P0086', 'P0087', 'P0088', 'P0089', 'P0090', 'P0092', 'P0093', 'P0096', 'P0097', 'P0100', 'P0101', 'P0103', 'P0104', 'P0105', 'P0106', 'P0107', 'P0108', 'P0109', 'P0110', 'P0114', 'P0116', 'P0118', 'P0121', 'P0122', 'P0123', 'P0124', 'P0125', 'P0128', 'P0129', 'P0130', 'P0131', 'P0132', 'P0133', 'P0134', 'P0135', 'P0136', 'P0139', 'P0140', 'P0141', 'P0143', 'P0145', 'P0146', 'P0147', 'P0148', 'P0149', 'P0151', 'P0153', 'P0154', 'P0155', 'P0156', 'P0158', 'P0159', 'P0160', 'P0161', 'P0162', 'P0163', 'P0166', 'P0168', 'P0169', 'P0170', 'P0171', 'P0172', 'P0175', 'P0180', 'P0181', 'P0183', 'P0184', 'P0187', 'P0190', 'P0191', 'P0192', 'P0193', 'P0194', 'P0195', 'P0198', 'P0200', 'P0202', 'P0203', 'P0204', 'P0205', 'P0206', 'P0212', 'P0213', 'P0214', 'P0215', 'P0216', 'P0217', 'P0219', 'P0220', 'P0225', 'P0226', 'P0227', 'P0228', 'P0229', 'P0230', 'P0231', 'P0232', 'P0233', 'P0235', 'P0236', 'P0237', 'P0239', 'P0240', 'P0241', 'P0243', 'P0244', 'P0246', 'P0247', 'P0248', 'P0250', 'P0251', 'P0252', 'P0253', 'P0255', 'P0256', 'P0257', 'P0258', 'P0259', 'P0260', 'P0262', 'P0263', 'P0265', 'P0267', 'P0268', 'P0270', 'P0271', 'P0273', 'P0274', 'P0275', 'P0276', 'P0277', 'P0279', 'P0280', 'P0281', 'P0282', 'P0283', 'P0285', 'P0286', 'P0288', 'P0289', 'P0291', 'P0292', 'P0295', 'P0296', 'P0297', 'P0299', 'P0300', 'P0301', 'P0302', 'P0303', 'P0305', 'P0306', 'P0308', 'P0310', 'P0311', 'P0314', 'P0317', 'P0318', 'P0319', 'P0320', 'P0321', 'P0322']
 
 
 class EarLandmarkDetector:
@@ -332,6 +336,10 @@ def main():
         left_image_path = image_paths[0]
         right_image_path = image_paths[2]  # type: ignore
         subject = left_image_path.parent.name
+        
+        if subject in SKIP:
+            print(f"Skipping {subject}")
+            continue
 
         try:
             # Process image
@@ -360,20 +368,22 @@ def main():
                     dist_info["distance_m"]
                     for dist_info in distances_3d_right[0]["distances"].values()
                 ]
+                
+                p1_left, p2_left, p3_left, p4_left, p5_left = measurements_left
+                p1_right, p2_right, p3_right, p4_right, p5_right = measurements_right
 
                 result = {
                     "subject": subject,
-                    "p1_left": measurements_left[0],
-                    "p2_left": measurements_left[1],
-                    "p3_left": measurements_left[2],
-                    "p4_left": measurements_left[3],
-                    "p5_left": measurements_left[4],
-                    "p1_right": measurements_right[0],
-                    "p2_right": measurements_right[1],
-                    "p3_right": measurements_right[2],
-                    "p4_right": measurements_right[3],
-                    "p5_right": measurements_right[4],
-                    "ground_truth": anthropometrics.tolist(),
+                    "p1_left": {"predicted": p1_left, "ground_truth": anthropometrics[1]},
+                    "p2_left": {"predicted": p2_left, "ground_truth": anthropometrics[2]},
+                    "p3_left": {"predicted": p3_left, "ground_truth": anthropometrics[3]},
+                    "p4_left": {"predicted": p4_left, "ground_truth": anthropometrics[4]},
+                    "p5_left": {"predicted": p5_left, "ground_truth": anthropometrics[5]},
+                    "p1_right": {"predicted": p1_right, "ground_truth": anthropometrics[6]},
+                    "p2_right": {"predicted": p2_right, "ground_truth": anthropometrics[7]},
+                    "p3_right": {"predicted": p3_right, "ground_truth": anthropometrics[8]},
+                    "p4_right": {"predicted": p4_right, "ground_truth": anthropometrics[9]},
+                    "p5_right": {"predicted": p5_right, "ground_truth": anthropometrics[10]},
                 }
                 results.append(result)
 

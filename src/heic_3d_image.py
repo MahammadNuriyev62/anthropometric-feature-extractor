@@ -50,11 +50,6 @@ class Heic3DImage:
         self._rgb_original, self._disparity_raw = self._load_image_and_depth()
         self._depth_original = self._compute_depth_from_disparity()
 
-        if flip_horizontally:
-            self._rgb_original = np.fliplr(self._rgb_original)
-            self._disparity_raw = np.fliplr(self._disparity_raw)
-            self._depth_original = np.fliplr(self._depth_original)
-
         # Store dimensions
         self._rgb_height, self._rgb_width = self._rgb_original.shape[:2]
         self._depth_height, self._depth_width = self._depth_original.shape
@@ -65,36 +60,39 @@ class Heic3DImage:
         self._cx_orig = self._extract_intrinsic("cx")
         self._cy_orig = self._extract_intrinsic("cy")
 
+        if flip_horizontally:
+            self._rgb_original = np.fliplr(self._rgb_original)
+            self._disparity_raw = np.fliplr(self._disparity_raw)
+            self._depth_original = np.fliplr(self._depth_original)
+
+            self._cx_orig = self._rgb_width - 1 - self._cx_orig
+
     def _load_metadata(self) -> Dict[str, Any]:
         """Load and return camera metadata using ExifTool."""
         with exiftool.ExifToolHelper() as et:
-            metadata = et.get_metadata(str(self._image_path))[0]
+            metadata = et.get_metadata(self._image_path.as_posix())[0]
         return metadata
 
     def _load_image_and_depth(self) -> Tuple[np.ndarray, np.ndarray]:
         """Load RGB image and raw disparity data."""
         with Image.open(self._image_path) as im:
             # RGB image - rotate 90 degrees (standard for iPhone depth photos)
-            rgb_pil = im.transpose(Image.Transpose.ROTATE_90)
-            rgb_array = np.asarray(rgb_pil)
+            rgb_array = np.array(im.transpose(Image.Transpose.ROTATE_90))
 
             # Get disparity image and flip it (standard transformation)
-            disparity = np.flipud(np.asarray(im.info["depth_images"][0]).T)
+            disparity = np.flipud(np.array(im.info["depth_images"][0]).T)
 
-        return rgb_array, disparity
+            return rgb_array, disparity
 
     def _compute_depth_from_disparity(self) -> np.ndarray:
         """Convert raw disparity values to depth in meters."""
-        disparity_range = self._disparity_max - self._disparity_min
+        disparity_range = (self._disparity_min, self._disparity_max)
+
         disparity_normalized = (
-            self._disparity_raw / self._disparity_resolution * disparity_range
+            self._disparity_raw / self._disparity_resolution * np.diff(disparity_range)
             + self._disparity_min
         )
-        # Avoid division by zero
-        with np.errstate(divide="ignore", invalid="ignore"):
-            depth = 1 / disparity_normalized
-            depth[np.isinf(depth)] = np.nan
-        return depth
+        return 1 / disparity_normalized
 
     def _extract_intrinsic(self, param: str) -> float:
         """Extract specific camera intrinsic parameter."""
