@@ -1,156 +1,38 @@
 #!/usr/bin/env python3
 """
-3D Distance Calculator for HEIC Images with Depth Data
-Allows selection of two points and calculates their 3D distance.
-Both RGB and depth images are resized to 448x448 for simplicity.
+Refactored 3D Distance Calculator using the Heic3DImage class.
+Much simpler and cleaner implementation.
 """
 
-import numpy as np
 import matplotlib.pyplot as plt
-from PIL import Image
-import exiftool
-from pillow_heif import register_heif_opener
 import sys
 from pathlib import Path
-
-# Register HEIF opener
-register_heif_opener()
+from src.heic_3d_image import Heic3DImage
 
 
 class Point3DDistanceCalculator:
     def __init__(self, image_path, target_size=448):
-        """Initialize the calculator with an HEIC image path."""
-        self.image_path = Path(image_path)
+        """Initialize the calculator with a HEIC image."""
+        self.heic_image = Heic3DImage(image_path)
         self.target_size = target_size
         self.points = []
-        self.rgb_image = None
-        self.depth_image = None
-        self.camera_intrinsics = None
 
-        # Load image and metadata
-        self._load_image_and_depth()
-        self._load_metadata()
+        # Get resized RGB image for display
+        self.rgb_display = self.heic_image.get_rgb_resized((target_size, target_size))
 
-    def _load_image_and_depth(self):
-        """Load RGB image and depth data from HEIC file, resize both to target size."""
-        with Image.open(self.image_path) as im:
-            # RGB image - rotate 90 degrees as per the notebook
-            rgb_original = im.transpose(Image.Transpose.ROTATE_90)
+        print(f"\nLoaded: {self.heic_image}")
+        print(f"Display size: {target_size}x{target_size}")
 
-            # Store original size for intrinsics scaling
-            self.original_rgb_h, self.original_rgb_w = np.asarray(rgb_original).shape[
-                :2
-            ]
-
-            # Resize RGB to target size
-            rgb_resized = rgb_original.resize(
-                (self.target_size, self.target_size), Image.Resampling.LANCZOS
-            )
-            self.rgb_image = np.asarray(rgb_resized)
-
-            # Get disparity image and flip it
-            disparity = np.flipud(np.asarray(im.info["depth_images"][0]).T)
-            self.disparity_raw = disparity
-
-            # Store original depth size
-            self.original_depth_h, self.original_depth_w = disparity.shape
-
-            print(
-                f"Original RGB image shape: {self.original_rgb_h}x{self.original_rgb_w}"
-            )
-            print(
-                f"Original Disparity image shape: {self.original_depth_h}x{self.original_depth_w}"
-            )
-            print(f"Target size for both: {self.target_size}x{self.target_size}")
-
-    def _load_metadata(self):
-        """Load camera metadata using ExifTool and scale intrinsics to target size."""
-        with exiftool.ExifToolHelper() as et:
-            metadata = et.get_metadata(self.image_path.as_posix())[0]
-
-        # Extract camera intrinsics - it comes as a flat list
-        intrinsics_flat = metadata["XMP:IntrinsicMatrix"]
-        intrinsics_original = np.array(intrinsics_flat).reshape([3, 3]).T
-
-        # Scale intrinsics to match our target size (448x448)
-        # The intrinsics are originally for the full resolution RGB image
-        scale_x = self.target_size / self.original_rgb_w
-        scale_y = self.target_size / self.original_rgb_h
-        print(f"Scaling intrinsics by (x: {scale_x:.4f}, y: {scale_y:.4f})")
-        self.fx = intrinsics_original[0, 0] * scale_x
-        self.fy = intrinsics_original[1, 1] * scale_y
-        self.cx = intrinsics_original[0, 2] * scale_x
-        self.cy = intrinsics_original[1, 2] * scale_y
-
-        # Extract disparity parameters
-        self.disparity_min = metadata["XMP:FloatMinValue"]
-        self.disparity_max = metadata["XMP:FloatMaxValue"]
-        self.disparity_resolution = metadata["XMP:IntMaxValue"]
-        self.pixel_size = metadata["XMP:PixelSize"]
-
-        # Convert disparity to depth
-        disparity_range = self.disparity_max - self.disparity_min
-        disparity_normalized = (
-            self.disparity_raw / self.disparity_resolution * disparity_range
-            + self.disparity_min
+        # Print info
+        info = self.heic_image.get_info()
+        depth_min, depth_max = info["depth_range_m"]
+        print(f"Depth range: {depth_min:.2f} - {depth_max:.2f} meters")
+        print(f"Camera intrinsics (scaled for {target_size}x{target_size}):")
+        intrinsics = self.heic_image.get_camera_intrinsics_scaled(
+            (target_size, target_size)
         )
-        depth_original = 1 / disparity_normalized
-
-        # Resize depth image to target size
-        depth_pil = Image.fromarray(depth_original)
-        depth_resized = depth_pil.resize(
-            (self.target_size, self.target_size), Image.Resampling.BILINEAR
-        )
-        self.depth_image = np.asarray(depth_resized)
-
-        print(
-            f"\nScaled camera intrinsics (for {self.target_size}x{self.target_size}):"
-        )
-        print(f"  fx: {self.fx:.2f}")
-        print(f"  fy: {self.fy:.2f}")
-        print(f"  cx: {self.cx:.2f}")
-        print(f"  cy: {self.cy:.2f}")
-        print(f"\nDisparity parameters:")
-        print(f"  Min: {self.disparity_min:.4f}, Max: {self.disparity_max:.4f}")
-        print(f"  Resolution: {self.disparity_resolution}")
-        print(f"  Pixel size: {self.pixel_size}")
-        print(
-            f"\nDepth range: {np.nanmin(self.depth_image):.2f} - {np.nanmax(self.depth_image):.2f} meters"
-        )
-
-    def pixel_to_3d(self, x, y):
-        """Convert pixel coordinates to 3D point using camera intrinsics and depth.
-
-        Since both RGB and depth are the same size (448x448), and intrinsics are
-        pre-scaled, this is straightforward.
-        """
-        # Ensure coordinates are within bounds
-        x = min(max(0, x), self.target_size - 1)
-        y = min(max(0, y), self.target_size - 1)
-
-        # Get integer pixel coordinates
-        x_int = int(x)
-        y_int = int(y)
-
-        # Get depth value at this pixel
-        z = self.depth_image[y_int, x_int]
-
-        # Extract intrinsic parameters
-        fx = self.fx
-        fy = self.fy
-        cx = self.cx
-        cy = self.cy
-
-        # Convert to 3D using pinhole camera model
-        X = (x - cx) * z / fx
-        Y = (y - cy) * z / fy
-        Z = z
-
-        return np.array([X, Y, Z]), (x_int, y_int, z)
-
-    def calculate_distance(self, p1_3d, p2_3d):
-        """Calculate Euclidean distance between two 3D points."""
-        return np.linalg.norm(p2_3d - p1_3d)
+        for key, val in intrinsics.items():
+            print(f"  {key}: {val:.2f}")
 
     def on_click(self, event):
         """Handle mouse click events."""
@@ -165,20 +47,26 @@ class Point3DDistanceCalculator:
                 self.ax.plot(x, y, "ro", markersize=10)
 
                 # Convert to 3D and display coordinates
-                p3d, (x_int, y_int, depth) = self.pixel_to_3d(x, y)
+                p3d, depth = self.heic_image.pixel_to_3d(
+                    x, y, image_size=(self.target_size, self.target_size)
+                )
+
                 print(f"\nPoint {len(self.points)}:")
                 print(f"  Pixel coords: ({x:.1f}, {y:.1f})")
-                print(f"  Integer coords: ({x_int}, {y_int})")
                 print(f"  Depth: {depth:.3f} m")
                 print(
                     f"  3D position: ({p3d[0]:.3f}, {p3d[1]:.3f}, {p3d[2]:.3f}) meters"
                 )
 
                 if len(self.points) == 2:
-                    # Calculate and display distance
-                    p1_3d, _ = self.pixel_to_3d(self.points[0][0], self.points[0][1])
-                    p2_3d, _ = self.pixel_to_3d(self.points[1][0], self.points[1][1])
-                    distance = self.calculate_distance(p1_3d, p2_3d)
+                    # Calculate and display distance using the convenient method
+                    result = self.heic_image.calculate_pixel_distance_3d(
+                        self.points[0][0],
+                        self.points[0][1],
+                        self.points[1][0],
+                        self.points[1][1],
+                        image_size=(self.target_size, self.target_size),
+                    )
 
                     # Draw line between points
                     self.ax.plot(
@@ -194,25 +82,20 @@ class Point3DDistanceCalculator:
                     self.ax.text(
                         mid_x,
                         mid_y,
-                        f"{distance:.3f}m",
+                        f"{result['distance_m']:.3f}m",
                         color="yellow",
                         fontsize=12,
                         fontweight="bold",
                         bbox=dict(boxstyle="round", facecolor="black", alpha=0.7),
                     )
 
-                    # Display component distances
-                    dx = p2_3d[0] - p1_3d[0]
-                    dy = p2_3d[1] - p1_3d[1]
-                    dz = p2_3d[2] - p1_3d[2]
-
                     print(f"\n{'=' * 50}")
                     print(
-                        f"3D DISTANCE: {distance:.3f} meters ({distance * 100:.1f} cm)"
+                        f"3D DISTANCE: {result['distance_m']:.3f} meters ({result['distance_cm']:.1f} cm)"
                     )
-                    print(f"  ΔX: {dx:.3f} m")
-                    print(f"  ΔY: {dy:.3f} m")
-                    print(f"  ΔZ: {dz:.3f} m")
+                    print(f"  ΔX: {result['delta_x']:.3f} m")
+                    print(f"  ΔY: {result['delta_y']:.3f} m")
+                    print(f"  ΔZ: {result['delta_z']:.3f} m")
                     print(f"{'=' * 50}")
                     print(
                         "\nClick anywhere to measure again, or close the window to exit."
@@ -227,7 +110,7 @@ class Point3DDistanceCalculator:
                 # Reset for new measurement
                 self.points = []
                 self.ax.clear()
-                self.ax.imshow(self.rgb_image)
+                self.ax.imshow(self.rgb_display)
                 self.ax.set_title(
                     f"Click two points to measure 3D distance ({self.target_size}x{self.target_size})"
                 )
@@ -237,13 +120,9 @@ class Point3DDistanceCalculator:
 
     def run(self):
         """Run the interactive distance measurement tool."""
-        print(f"\nFinal image sizes:")
-        print(f"  RGB: {self.rgb_image.shape[:2]}")
-        print(f"  Depth: {self.depth_image.shape}")
-
         # Create figure
         self.fig, self.ax = plt.subplots(figsize=(10, 10))
-        self.ax.imshow(self.rgb_image)
+        self.ax.imshow(self.rgb_display)
         self.ax.set_title(
             f"Click two points to measure 3D distance ({self.target_size}x{self.target_size})"
         )
