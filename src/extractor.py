@@ -101,7 +101,7 @@ class Extractor(AnthropometricsExtractor):
         ear_crop = image_bgr[y1:y2, x1:x2]
 
         # Detect keypoints on cropped ear
-        keypoint_results = self.ear_keypoint_detector(ear_crop, seed=42)
+        keypoint_results = self.ear_keypoint_detector(ear_crop, seed=self.seed)
 
         landmarks = keypoint_results[0].keypoints.xy[0].cpu().numpy().tolist()
 
