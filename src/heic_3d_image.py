@@ -171,7 +171,7 @@ class Heic3DImage:
         width, height = size
         img_pil = Image.fromarray(self._rgb_original)
         resized = img_pil.resize((width, height), Image.Resampling.LANCZOS)
-        return np.asarray(resized)
+        return np.array(resized)
 
     def get_depth_resized(self, size: Tuple[int, int]) -> np.ndarray:
         """
@@ -186,7 +186,7 @@ class Heic3DImage:
         width, height = size
         depth_pil = Image.fromarray(self._depth_original)
         resized = depth_pil.resize((width, height), Image.Resampling.BILINEAR)
-        return np.asarray(resized)
+        return np.array(resized)
 
     def get_camera_intrinsics_scaled(
         self, image_size: Tuple[int, int]
