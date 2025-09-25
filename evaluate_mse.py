@@ -25,18 +25,28 @@ def is_numeric_list(x: Any) -> bool:
 
 def numeric_list_from_dict(d: Dict[str, Any]) -> Optional[List[float]]:
     """
-    If the dict looks like {name: number, ...} return values in a stable key order.
+    If the dict looks like {name: number, ...} return values.
+    - If ALL keys match m{int} (case-insensitive), return values sorted by that int.
+    - Otherwise, preserve insertion order (py3.7+).
     Only if ALL values are numeric.
     """
     if not isinstance(d, dict) or not d:
         return None
+
     keys = list(d.keys())
     vals = [d[k] for k in keys]
-    if all(isinstance(v, (int, float)) for v in vals):
-        # preserve insertion order (py3.7+)
-        return list(map(float, vals))
-    return None
+    if not all(isinstance(v, (int, float)) for v in vals):
+        return None
 
+    # Detect m{i} pattern on all keys
+    m = [re.fullmatch(r"[mM](\d+)", str(k).strip()) for k in keys]
+    if all(mi is not None for mi in m):
+        # sort by the numeric index
+        items_sorted = sorted(d.items(), key=lambda kv: int(re.fullmatch(r"[mM](\d+)", str(kv[0]).strip()).group(1)))
+        return [float(v) for _, v in items_sorted]
+
+    # Fallback: keep original insertion order
+    return [float(v) for v in vals]
 
 def try_extract_vector(candidate: Any) -> Optional[List[float]]:
     """Try to coerce common structures into a numeric vector."""
@@ -231,25 +241,44 @@ def main():
             float(pct_improve[i]),
             float(contribution[i]),
         ])
-    # Sort by absolute Δ to show largest changes vs baseline
-    rows_sorted_by_delta = sorted(rows, key=lambda r: abs(r[3]), reverse=True)
-    print("\n=== Per-measurement MSE (sorted by |Δ| vs baseline) ===")
-    print(format_table(headers, rows_sorted_by_delta))
+        
+    args.sort = "index"  # default sorting
 
-    # Which measurements are driving the error (largest share of model error)
+    # Choose sorting
+    if args.sort == "delta":
+        sort_key = lambda r: abs(r[3])
+        reverse = True
+        sort_label = "|Δ| vs baseline"
+    elif args.sort == "index":
+        def _idx(name: str) -> int:
+            m = re.search(r"\d+", name)
+            return int(m.group(0)) if m else float("inf")
+        sort_key = lambda r: _idx(r[0])
+        reverse = False
+        sort_label = "measurement index (m{i})"
+    else:  # name
+        sort_key = lambda r: r[0]
+        reverse = False
+        sort_label = "measurement name (A→Z)"
+
+    rows_sorted = sorted(rows, key=sort_key, reverse=reverse)
+    print(f"\n=== Per-measurement MSE (sorted by {sort_label}) ===")
+    print(format_table(headers, rows_sorted))
+
+    # Keep the "Top K driving error" and "WORSE than baseline" sections as-is
     rows_sorted_by_share = sorted(rows, key=lambda r: r[5], reverse=True)
     top_k = min(5, n_meas)
     print(f"\n=== Top {top_k} measurements driving model error (by share) ===")
     print(format_table(headers, rows_sorted_by_share[:top_k]))
 
-    # Also show where model is worse than baseline
-    worse = [r for r in rows if r[3] < 0]  # negative Δ means baseline MSE < model MSE
+    worse = [r for r in rows if r[3] < 0]
     if worse:
         worse_sorted = sorted(worse, key=lambda r: r[3])  # most negative first
         print("\n=== Measurements where model is WORSE than baseline (Δ < 0) ===")
         print(format_table(headers, worse_sorted))
     else:
         print("\nModel is better than baseline on all measurements. 🎉")
+
 
 
 if __name__ == "__main__":
