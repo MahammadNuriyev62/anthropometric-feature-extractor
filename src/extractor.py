@@ -1,13 +1,23 @@
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Tuple, Any
 import torch
-from ultralytics import YOLO
 import numpy as np
-
+import numpy.typing as npt
+from ultralytics import YOLO
+from ultralytics.engine.results import Results
+import cv2
 from src.heic_3d_image import Heic3DImage
+from src.measure_pinna_model import DepthPinnaNet, compute_normals_from_depth
 from .anthropometrics_extractor import AnthropometricsExtractor
+from src.globals import ANTHROPOMETRICS_MEAN
+
+
+EAR_CROP_HEIGHT = 64
+EAR_CROP_WIDTH = 64
+
 
 # Check device availability
+device = "cpu"
 if torch.backends.mps.is_available():
     print("MPS is available! Using GPU acceleration.")
     device = "mps"
@@ -16,7 +26,6 @@ elif torch.cuda.is_available():
     device = "cuda"
 else:
     print("No GPU acceleration available, using CPU.")
-    device = "cpu"
 
 
 class Extractor(AnthropometricsExtractor):
@@ -24,19 +33,139 @@ class Extractor(AnthropometricsExtractor):
 
     def __init__(
         self,
-        seed: int = 42,
+        seed=42,
         ear_detector_path="./outputs/ear_detection_model.pt",
-        ear_keypoint_model_path="./outputs/ear_keypoint_detection_model.pt",
-        head_keypoint_model_path="./outputs/head_keypoint_detection_model.pt",
+        pinna_model_path="./smolpetko.pth",
+        **kwargs: Any,
     ) -> None:
         super().__init__()
+        # Set all random seeds
+        self.seed = seed
+        torch.manual_seed(seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed(seed)
+
         self.device = device
         self.ear_detector = YOLO(ear_detector_path).to(device)
-        self.ear_keypoint_detector = YOLO(ear_keypoint_model_path).to(device)
-        self.head_keypoint_detector = YOLO(head_keypoint_model_path).to(device)
-        self.seed = seed
+        self.measure_pinna_model = DepthPinnaNet().to(device)
+        self.measure_pinna_model.load_state_dict(
+            torch.load(pinna_model_path, map_location=device, weights_only=True)
+        )
+        self.measure_pinna_model.eval()
 
-    def extract(self, image_paths: Tuple[Path]) -> np.ndarray:
+    def extract(self, image_paths: Tuple[Path, ...]) -> npt.NDArray[np.float32]:
+        """
+        Extract anthropometric measurements from images.
+
+        Args:
+            image_paths: Tuple of Path objects to HEIC images
+
+        Returns:
+            Array of measurements
+        """
+        left_image, front_image, right_image = self.extract_images(image_paths)
+
+        right_measurements = self.detect_ear_measurements(right_image)
+        print("Right ear measurements:", right_measurements)
+        left_measurements = self.detect_ear_measurements(left_image)
+        print("Left ear measurements:", left_measurements)
+
+        left_measurements_flat = np.array(left_measurements).flatten()
+        right_measurements_flat = np.array(right_measurements).flatten()
+
+        result: npt.NDArray[np.float32] = np.concatenate(
+            [
+                np.array([ANTHROPOMETRICS_MEAN[0]]),  # TODO: integrate head model
+                left_measurements_flat,
+                right_measurements_flat,
+            ],
+            axis=0,
+        )
+        return result
+
+    def detect_ear_measurements(
+        self, image: Heic3DImage, conf_threshold: float = 0.5
+    ) -> npt.NDArray[np.float32]:
+        """
+        Detect ear and predict measurements using the neural network.
+
+        Args:
+            image: HEIC 3D image object
+            conf_threshold: Confidence threshold for detection (unused currently)
+
+        Returns:
+            Array of 5 measurements
+        """
+        image_bgr = image.rgb_original
+
+        # Detect ear bounding boxes
+        ear_results: List[Results] = self.ear_detector(image_bgr, seed=self.seed)
+
+        if ear_results is None or len(ear_results) == 0 or ear_results[0].boxes is None:
+            return ANTHROPOMETRICS_MEAN[1:6]  # Return mean values if no ear detected
+
+        # Get the first bounding box coordinates
+        x1, y1, x2, y2 = ear_results[0].boxes[0].xyxy[0].int().tolist()
+
+        depth_x1 = int(x1 * image._depth_width / image._rgb_width)
+        depth_y1 = int(y1 * image._depth_height / image._rgb_height)
+        depth_x2 = int(x2 * image._depth_width / image._rgb_width)
+        depth_y2 = int(y2 * image._depth_height / image._rgb_height)
+
+        depth_cropped = image.depth_original[depth_y1:depth_y2, depth_x1:depth_x2]
+
+        depth_resized = cv2.resize(
+            depth_cropped,
+            (EAR_CROP_WIDTH, EAR_CROP_HEIGHT),
+            interpolation=cv2.INTER_NEAREST,
+        )
+
+        ci = image.get_camera_intrinsics_cropped(
+            image.depth_original.shape,  # type: ignore
+            (depth_x1, depth_y1, depth_x2, depth_y2),
+            depth_resized.shape,  # type: ignore
+        )
+
+        depth_tensor = (
+            torch.from_numpy(depth_resized).float().unsqueeze(0).to(self.device)
+        )
+        intrinsics_tensor = (
+            torch.from_numpy(np.array([ci["fx"], ci["fy"], ci["cx"], ci["cy"]]))
+            .float()
+            .to(self.device)
+        )
+
+        with torch.no_grad():
+            normals: torch.Tensor = compute_normals_from_depth(
+                depth_tensor, intrinsics_tensor
+            )
+            depth4 = torch.cat([depth_tensor, normals], dim=0)
+            depth4 = depth4.unsqueeze(0)  # [1,4,H,W]
+            intrinsics_tensor = intrinsics_tensor.unsqueeze(0)  # [1,4]
+            measurements_tensor: torch.Tensor = self.measure_pinna_model(
+                depth4, intrinsics_tensor
+            )
+            measurements = measurements_tensor.squeeze(0).cpu().numpy()  # [5]
+            return measurements
+
+        return ANTHROPOMETRICS_MEAN[1:6]
+
+    def extract_images(
+        self, image_paths: Tuple[Path, ...]
+    ) -> Tuple[Heic3DImage, Heic3DImage, Heic3DImage]:
+        """
+        Extract left, front, and right images from the provided paths.
+
+        Args:
+            image_paths: Tuple of Path objects (3, 36, or 72 images)
+
+        Returns:
+            Tuple of (left_image, front_image, right_image)
+
+        Raises:
+            ValueError: If number of images is not 3, 36, or 72
+        """
+
         if len(image_paths) == 3:
             left_path, front_path, right_path = image_paths
         elif len(image_paths) == 36:
@@ -52,70 +181,8 @@ class Extractor(AnthropometricsExtractor):
                 "Invalid number of images provided. Expected 3, 36, or 72 images."
             )
 
-        left_image = Heic3DImage(left_path)
-        front_image = Heic3DImage(front_path)
-        right_image = Heic3DImage(right_path, flip_horizontally=True)
-
-        # self.calculate_pinna(heic_image=Heic3DImage(left_path))
-        lA, lB, lC, lD, lE, lF, lG, lH = self.detect_ear_landmarks(left_image)
-        rA, rB, rC, rD, rE, rF, rG, rH = self.detect_ear_landmarks(right_image)
-        fI, fJ = self.detect_head_landmarks(front_image)
-
-        distances = [
-            img.calculate_pixel_distance_3d(
-                p1[0],
-                p1[1],
-                p2[0],
-                p2[1],
-                image_size=(img.rgb_shape[1], img.rgb_shape[0]),
-            )
-            for (p1, p2, img) in [
-                (fI, fJ, front_image),
-                (lC, lB, left_image),
-                (lD, lA, left_image),
-                (lF, lC, left_image),
-                (lG, lH, left_image),
-                (lA, lE, left_image),
-                (rC, rB, right_image),
-                (rD, rA, right_image),
-                (rF, rC, right_image),
-                (rG, rH, right_image),
-                (rA, rE, right_image),
-            ]
-        ]
-
-        return np.array([d["distance_m"] for d in distances])
-
-    def detect_ear_landmarks(
-        self, image: Heic3DImage, conf_threshold: float = 0.5
-    ) -> List[np.ndarray]:
-        image_bgr = image.rgb_bgr_original
-
-        # Detect ear bounding boxes
-        ear_results = self.ear_detector(image_bgr, seed=self.seed)
-
-        # Get the first bounding box coordinates
-        x1, y1, x2, y2 = ear_results[0].boxes[0].xyxy[0].int().tolist()
-
-        # Crop ear region
-        ear_crop = image_bgr[y1:y2, x1:x2]
-
-        # Detect keypoints on cropped ear
-        keypoint_results = self.ear_keypoint_detector(ear_crop, seed=self.seed)
-
-        landmarks = keypoint_results[0].keypoints.xy[0].cpu().numpy().tolist()
-
-        return [
-            np.array([landmark[0] + x1, landmark[1] + y1]) for landmark in landmarks
-        ]
-
-    def detect_head_landmarks(
-        self, image: Heic3DImage, conf_threshold: float = 0.5
-    ) -> List[np.ndarray]:
-        image_bgr = image.rgb_bgr_original
-
-        keypoint_results = self.head_keypoint_detector(image_bgr, seed=self.seed)
-
-        landmarks = keypoint_results[0].keypoints.xy[0].cpu().numpy().tolist()
-
-        return landmarks
+        return (
+            Heic3DImage(left_path),
+            Heic3DImage(front_path),
+            Heic3DImage(right_path, flip_horizontally=True),
+        )
