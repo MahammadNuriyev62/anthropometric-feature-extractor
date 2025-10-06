@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Tuple, Optional, Dict, Any
 import cv2
 
+
 # Register HEIF opener
 register_heif_opener()
 
@@ -49,6 +50,10 @@ class Heic3DImage:
 
         self._rgb_original, self._disparity_raw = self._load_image_and_depth()
         self._depth_original = self._compute_depth_from_disparity()
+
+        self._depth_original = cv2.medianBlur(
+            self._depth_original.astype(np.float32), 5
+        )
 
         # Store dimensions
         self._rgb_height, self._rgb_width = self._rgb_original.shape[:2]
@@ -252,6 +257,72 @@ class Heic3DImage:
 
         return np.array([X, Y, Z]), z
 
+    def get_camera_intrinsics_cropped(
+        self,
+        resized_shape: Tuple[int, int],
+        crop_box: Tuple[int, int, int, int],
+        final_shape: Optional[Tuple[int, int]] = None,
+    ) -> Dict[str, float]:
+        """
+        Get camera intrinsics for an image that has been resized, cropped, and optionally resized again.
+
+        Args:
+            resized_shape: (width, height) of the intermediate resized image
+            crop_box: (x1, y1, x2, y2) crop coordinates on the resized image
+                    where (x1, y1) is top-left and (x2, y2) is bottom-right
+            final_shape: Optional (width, height) if the cropped image is resized again
+
+        Returns:
+            Dictionary with fx, fy, cx, cy for the final image
+        """
+        x1, y1, x2, y2 = crop_box
+        resized_height, resized_width = resized_shape
+        crop_width = x2 - x1
+        crop_height = y2 - y1
+
+        # First get intrinsics for the resized image
+        scale_x = resized_width / self._rgb_width
+        scale_y = resized_height / self._rgb_height
+
+        # Scaled focal lengths and principal point for resized image
+        fx_scaled = self._fx_orig * scale_x
+        fy_scaled = self._fy_orig * scale_y
+        cx_scaled = self._cx_orig * scale_x
+        cy_scaled = self._cy_orig * scale_y
+
+        # Adjust principal point for the crop
+        cx_cropped = cx_scaled - x1
+        cy_cropped = cy_scaled - y1
+
+        # If there's an additional resize after cropping
+        if final_shape is not None:
+            final_height, final_width = final_shape
+            post_scale_x = final_width / crop_width
+            post_scale_y = final_height / crop_height
+
+            fx_final = fx_scaled * post_scale_x
+            fy_final = fy_scaled * post_scale_y
+            cx_final = cx_cropped * post_scale_x
+            cy_final = cy_cropped * post_scale_y
+
+            return {
+                "fx": fx_final,
+                "fy": fy_final,
+                "cx": cx_final,
+                "cy": cy_final,
+                "width": final_width,
+                "height": final_height,
+            }
+
+        return {
+            "fx": fx_scaled,
+            "fy": fy_scaled,
+            "cx": cx_cropped,
+            "cy": cy_cropped,
+            "width": crop_width,
+            "height": crop_height,
+        }
+
     def calculate_distance_3d(self, p1: np.ndarray, p2: np.ndarray) -> float:
         """
         Calculate Euclidean distance between two 3D points.
@@ -271,6 +342,8 @@ class Heic3DImage:
         x2: float,
         y2: float,
         image_size: Optional[Tuple[int, int]] = None,
+        z1: Optional[float] = None,
+        z2: Optional[float] = None,
     ) -> Dict[str, float]:
         """
         Calculate 3D distance between two pixel coordinates.
@@ -283,8 +356,11 @@ class Heic3DImage:
         Returns:
             Dictionary with distance information and 3D coordinates
         """
-        p1_3d, z1 = self.pixel_to_3d(x1, y1, image_size)
-        p2_3d, z2 = self.pixel_to_3d(x2, y2, image_size)
+        p1_3d, depth1 = self.pixel_to_3d(x1, y1, image_size)
+        p2_3d, depth2 = self.pixel_to_3d(x2, y2, image_size)
+
+        p1_3d[2] = z1 if z1 else p1_3d[2]
+        p2_3d[2] = z2 if z2 else p2_3d[2]
 
         distance = self.calculate_distance_3d(p1_3d, p2_3d)
 
@@ -294,8 +370,8 @@ class Heic3DImage:
             "distance_mm": distance * 1000,
             "point1_3d": p1_3d.tolist(),
             "point2_3d": p2_3d.tolist(),
-            "depth1_m": float(z1),
-            "depth2_m": float(z2),
+            "depth1_m": float(depth1),
+            "depth2_m": float(depth2),
             "delta_x": float(p2_3d[0] - p1_3d[0]),
             "delta_y": float(p2_3d[1] - p1_3d[1]),
             "delta_z": float(p2_3d[2] - p1_3d[2]),
