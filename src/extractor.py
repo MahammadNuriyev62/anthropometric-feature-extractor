@@ -7,12 +7,12 @@ from ultralytics import YOLO
 from ultralytics.engine.results import Results
 import cv2
 from src.heic_3d_image import Heic3DImage
-from src.measure_pinna_model import DepthPinnaNet, compute_normals_from_depth
+from src.measure_pinna_model import DepthPinnaNet
 from .anthropometrics_extractor import AnthropometricsExtractor
 from src.globals import ANTHROPOMETRICS_MEAN
 
 
-EAR_CROP_HEIGHT = 64
+EAR_CROP_HEIGHT = 128
 EAR_CROP_WIDTH = 64
 
 
@@ -35,7 +35,7 @@ class Extractor(AnthropometricsExtractor):
         self,
         seed=42,
         ear_detector_path="./outputs/ear_detection_model.pt",
-        pinna_model_path="./smolpetko.pth",
+        pinna_model_path="./outputs/smolpetko.pth",
         **kwargs: Any,
     ) -> None:
         super().__init__()
@@ -127,23 +127,22 @@ class Extractor(AnthropometricsExtractor):
         )
 
         depth_tensor = (
-            torch.from_numpy(depth_resized).float().unsqueeze(0).to(self.device)
+            torch.from_numpy(depth_resized)
+            .float()
+            .unsqueeze(0)
+            .unsqueeze(0)
+            .to(self.device)
         )
         intrinsics_tensor = (
             torch.from_numpy(np.array([ci["fx"], ci["fy"], ci["cx"], ci["cy"]]))
             .float()
+            .unsqueeze(0)
             .to(self.device)
         )
 
         with torch.no_grad():
-            normals: torch.Tensor = compute_normals_from_depth(
-                depth_tensor, intrinsics_tensor
-            )
-            depth4 = torch.cat([depth_tensor, normals], dim=0)
-            depth4 = depth4.unsqueeze(0)  # [1,4,H,W]
-            intrinsics_tensor = intrinsics_tensor.unsqueeze(0)  # [1,4]
             measurements_tensor: torch.Tensor = self.measure_pinna_model(
-                depth4, intrinsics_tensor
+                depth_tensor, intrinsics_tensor
             )
             measurements = measurements_tensor.squeeze(0).cpu().numpy()  # [5]
             return measurements
