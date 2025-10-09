@@ -164,46 +164,4 @@ def compute_normals_from_depth(
 
 class DepthPinnaNet(DepthNet):
     def __init__(self):
-        super().__init__(input_channels=6, num_outputs=5)
-
-    def forward(self, depth_image, camera_intrinsics):
-        """
-        Args:
-            depth_image: (B, 1, H, W) - depth image
-            camera_intrinsics: (B, 4) - fx, fy, cx, cy
-        Returns:
-            (B, num_outputs) - predicted measurements
-        """
-
-        # transform depth to curvatures and normals
-        B = depth_image.shape[0]
-
-        curvatures = []
-        normals = []
-        for b in range(B):
-            curv = compute_curvatures_from_depth(
-                depth_image[b], camera_intrinsics[b]
-            )  # [2,H,W]
-            norm = compute_normals_from_depth(
-                depth_image[b], camera_intrinsics[b]
-            )  # [3,H,W]
-            curvatures.append(curv)
-            normals.append(norm)
-        curvatures = torch.stack(curvatures, dim=0)  # [B,2,H,W]
-        normals = torch.stack(normals, dim=0)  # [B,3,H,W]
-        depth_image = torch.cat([depth_image, curvatures, normals], dim=1)  # [B,6,H,W]
-        assert depth_image.shape[1] == 6
-
-        # Extract depth features
-        depth_features = self.conv_layers(depth_image)  # (B, 128, 16, 8)
-        depth_features = self.global_pool(depth_features)  # (B, 128, 1, 1)
-        depth_features = depth_features.flatten(1)  # (B, 128)
-
-        # Process intrinsics
-        intrinsics_features = self.intrinsics_fc(camera_intrinsics)  # (B, 32)
-
-        # Fuse and predict
-        combined = torch.cat([depth_features, intrinsics_features], dim=1)  # (B, 160)
-        output = self.head(combined)  # (B, num_outputs)
-
-        return output
+        super().__init__(input_channels=1, num_outputs=5)

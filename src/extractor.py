@@ -13,7 +13,7 @@ from .anthropometrics_extractor import AnthropometricsExtractor
 from src.globals import ANTHROPOMETRICS_MEAN
 
 
-EAR_CROP_HEIGHT = 64
+EAR_CROP_HEIGHT = 128
 EAR_CROP_WIDTH = 64
 HEAD_CROP_HEIGHT = 224
 HEAD_CROP_WIDTH = 224
