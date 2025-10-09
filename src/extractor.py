@@ -178,9 +178,9 @@ class Extractor(AnthropometricsExtractor):
             front_path = image_paths[17]
             right_path = image_paths[35]
         elif len(image_paths) == 72:
-            left_path = image_paths[17]
-            front_path = image_paths[35]
-            right_path = image_paths[53]
+            left_path = image_paths[18]  # image_paths[0] is the rear most image
+            front_path = image_paths[36]
+            right_path = image_paths[54]
         else:
             raise ValueError(
                 "Invalid number of images provided. Expected 3, 36, or 72 images."
