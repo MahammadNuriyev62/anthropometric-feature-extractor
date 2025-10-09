@@ -13,7 +13,7 @@ from .anthropometrics_extractor import AnthropometricsExtractor
 from src.globals import ANTHROPOMETRICS_MEAN
 
 
-EAR_CROP_HEIGHT = 128
+EAR_CROP_HEIGHT = 64
 EAR_CROP_WIDTH = 64
 HEAD_CROP_HEIGHT = 224
 HEAD_CROP_WIDTH = 224
@@ -80,16 +80,17 @@ class Extractor(AnthropometricsExtractor):
         print("Right ear measurements:", right_measurements)
         left_measurements = self.detect_ear_measurements(left_image)
         print("Left ear measurements:", left_measurements)
-        head_measurements = self.detect_head_measurements(front_image)
-        print("Head measurements:", head_measurements)
+        # head_measurements = self.detect_head_measurements(front_image) # TODO: uncomment
+        # print("Head measurements:", head_measurements)  # TODO: uncomment
 
         left_measurements_flat = np.array(left_measurements).flatten()
         right_measurements_flat = np.array(right_measurements).flatten()
-        head_measurements_flat = np.array(head_measurements).flatten()
+        # head_measurements_flat = np.array(head_measurements).flatten()  # TODO: uncomment
 
         result: npt.NDArray[np.float32] = np.concatenate(
             [
-                head_measurements_flat,
+                # head_measurements_flat,  # TODO: uncomment
+                ANTHROPOMETRICS_MEAN[0:1],  #  # TODO: remove
                 left_measurements_flat,
                 right_measurements_flat,
             ],
