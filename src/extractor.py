@@ -101,7 +101,13 @@ class Extractor(AnthropometricsExtractor):
         # Detect ear bounding boxes
         ear_results: List[Results] = self.ear_detector(image_bgr, seed=self.seed)
 
-        if ear_results is None or len(ear_results) == 0 or ear_results[0].boxes is None:
+        if (
+            ear_results is None
+            or len(ear_results) == 0
+            or ear_results[0].boxes is None
+            or len(ear_results[0].boxes) == 0
+        ):
+            print("No ear detected, falling back to mean values.")
             return ANTHROPOMETRICS_MEAN[1:6]  # Return mean values if no ear detected
 
         # Get the first bounding box coordinates
