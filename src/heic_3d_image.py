@@ -267,10 +267,10 @@ class Heic3DImage:
         Get camera intrinsics for an image that has been resized, cropped, and optionally resized again.
 
         Args:
-            resized_shape: (width, height) of the intermediate resized image
+            resized_shape: (height, weight) of the intermediate resized image
             crop_box: (x1, y1, x2, y2) crop coordinates on the resized image
                     where (x1, y1) is top-left and (x2, y2) is bottom-right
-            final_shape: Optional (width, height) if the cropped image is resized again
+            final_shape: Optional (height, width) if the cropped image is resized again
 
         Returns:
             Dictionary with fx, fy, cx, cy for the final image

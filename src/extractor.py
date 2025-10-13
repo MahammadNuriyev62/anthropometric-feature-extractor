@@ -15,8 +15,8 @@ from src.globals import ANTHROPOMETRICS_MEAN
 
 EAR_CROP_HEIGHT = 64
 EAR_CROP_WIDTH = 64
-HEAD_CROP_HEIGHT = 224
-HEAD_CROP_WIDTH = 224
+HEAD_CROP_HEIGHT = 64
+HEAD_CROP_WIDTH = 64
 
 
 # Check device availability
@@ -61,6 +61,8 @@ class Extractor(AnthropometricsExtractor):
         self.measure_head_model.load_state_dict(
             torch.load(head_model_path, map_location=device, weights_only=True)
         )
+        self.ear_detector.eval()
+        self.head_detector.eval()
         self.measure_pinna_model.eval()
         self.measure_head_model.eval()
 
@@ -80,17 +82,16 @@ class Extractor(AnthropometricsExtractor):
         print("Right ear measurements:", right_measurements)
         left_measurements = self.detect_ear_measurements(left_image)
         print("Left ear measurements:", left_measurements)
-        # head_measurements = self.detect_head_measurements(front_image) # TODO: uncomment
-        # print("Head measurements:", head_measurements)  # TODO: uncomment
+        head_measurements = self.detect_head_measurements(front_image)
+        print("Head measurements:", head_measurements)
 
         left_measurements_flat = np.array(left_measurements).flatten()
         right_measurements_flat = np.array(right_measurements).flatten()
-        # head_measurements_flat = np.array(head_measurements).flatten()  # TODO: uncomment
+        head_measurements_flat = np.array(head_measurements).flatten()
 
         result: npt.NDArray[np.float32] = np.concatenate(
             [
-                # head_measurements_flat,  # TODO: uncomment
-                ANTHROPOMETRICS_MEAN[0:1],  #  # TODO: remove
+                head_measurements_flat,
                 left_measurements_flat,
                 right_measurements_flat,
             ],
