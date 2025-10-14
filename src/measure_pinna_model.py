@@ -1,66 +1,97 @@
 import torch
-from torch import nn
+from src.depthnet import DepthNet
 
 
-class DepthPinnaNet(nn.Module):
-    def __init__(self, num_outputs=5):
-        super().__init__()
+def compute_normals_from_depth(
+    depth_1xhxw: torch.Tensor, intrinsics_4: torch.Tensor
+) -> torch.Tensor:
+    """
+    depth_1xhxw: [1,H,W] float tensor (depth crop)
+    intrinsics_4: [4] float tensor (fx, fy, cx, cy) for the *crop*
+    returns: [3,H,W] unit normals (Nx, Ny, Nz)
+    """
+    assert depth_1xhxw.dim() == 3 and depth_1xhxw.size(0) == 1
+    z = depth_1xhxw[0]  # [H,W]
+    H, W = z.shape
+    fx, fy, cx, cy = intrinsics_4.tolist()
+    device = z.device
+    dtype = z.dtype
 
-        # Simple convolutional feature extractor
-        # Input: (B, 1, 128, 64)
-        self.conv_layers = nn.Sequential(
-            # Conv1: 1 -> 32 channels, downsample
-            nn.Conv2d(1, 32, kernel_size=5, stride=2, padding=2),
-            nn.ReLU(),
-            nn.AvgPool2d(2),  # 128x64 -> 64x32 -> 32x16
-            # Conv2: 32 -> 64 channels
-            nn.Conv2d(32, 64, kernel_size=3, stride=1, padding=1),
-            nn.ReLU(),
-            nn.AvgPool2d(2),  # 32x16 -> 16x8
-            # Conv3: 64 -> 128 channels
-            nn.Conv2d(64, 128, kernel_size=3, stride=1, padding=1),
-            nn.ReLU(),
-        )
+    # pixel grids (u,v)
+    u = torch.arange(W, device=device, dtype=dtype)
+    v = torch.arange(H, device=device, dtype=dtype)
+    uu, vv = torch.meshgrid(u, v, indexing="xy")  # [W,H]
+    uu = uu.t()  # [H,W]
+    vv = vv.t()
 
-        # Global average pooling
-        self.global_pool = nn.AdaptiveAvgPool2d(1)
+    # back-project to 3D
+    X = (uu - cx) / fx * z
+    Y = (vv - cy) / fy * z
+    Z = z
 
-        # Simple intrinsics processing
-        self.intrinsics_fc = nn.Sequential(
-            nn.Linear(4, 64),
-            nn.ReLU(),
-        )
+    # central differences with edge replication (manual, no F.pad)
+    def central_diff_x(t: torch.Tensor) -> torch.Tensor:
+        # t: [H,W]
+        dx = torch.empty_like(t)
+        dx[:, 1:-1] = 0.5 * (t[:, 2:] - t[:, :-2])
+        dx[:, 0] = t[:, 1] - t[:, 0]
+        dx[:, -1] = t[:, -1] - t[:, -2]
+        return dx
 
-        # Prediction head (fusing depth features + intrinsics)
-        self.head = nn.Sequential(
-            nn.Linear(128 + 64, 128),
-            nn.ReLU(),
-            nn.Linear(128, 128),
-            nn.ReLU(),
-            nn.Linear(128, num_outputs),
-        )
+    def central_diff_y(t: torch.Tensor) -> torch.Tensor:
+        dy = torch.empty_like(t)
+        dy[1:-1, :] = 0.5 * (t[2:, :] - t[:-2, :])
+        dy[0, :] = t[1, :] - t[0, :]
+        dy[-1, :] = t[-1, :] - t[-2, :]
+        return dy
 
-        self._initialize_weights()
+    dXdx = central_diff_x(X)
+    dYdx = central_diff_x(Y)
+    dZdx = central_diff_x(Z)
+    dXdy = central_diff_y(X)
+    dYdy = central_diff_y(Y)
+    dZdy = central_diff_y(Z)
 
-    def _initialize_weights(self):
-        for m in self.modules():
-            if isinstance(m, nn.Conv2d):
-                nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
-                if m.bias is not None:
-                    nn.init.constant_(m.bias, 0)
-            elif isinstance(m, nn.Linear):
-                nn.init.normal_(m.weight, 0, 0.01)
-                if m.bias is not None:
-                    nn.init.constant_(m.bias, 0)
+    # normals = (dP/dx) x (dP/dy)
+    Nx = dYdx * dZdy - dZdx * dYdy
+    Ny = dZdx * dXdy - dXdx * dZdy
+    Nz = dXdx * dYdy - dYdx * dXdy
+
+    n = torch.stack([Nx, Ny, Nz], dim=0)  # [3,H,W]
+
+    # normalize; guard zeros & non-finite
+    norm = torch.linalg.vector_norm(n, dim=0, keepdim=True).clamp_min(1e-8)
+    n = n / norm
+    n = torch.where(torch.isfinite(n), n, torch.zeros_like(n))
+    return n
+
+
+class DepthPinnaNet(DepthNet):
+    def __init__(self):
+        super().__init__(input_channels=4, num_outputs=5)
 
     def forward(self, depth_image, camera_intrinsics):
         """
         Args:
-            depth_image: (B, 1, H, W) - depth image
+            depth_image: (B, 4, H, W) - depth image
             camera_intrinsics: (B, 4) - fx, fy, cx, cy
         Returns:
             (B, num_outputs) - predicted measurements
         """
+
+        # transform depth to curvatures and normals
+        B = depth_image.shape[0]
+
+        normals = []
+        for b in range(B):
+            norm = compute_normals_from_depth(
+                depth_image[b], camera_intrinsics[b]
+            )  # [3,H,W]
+            normals.append(norm)
+        normals = torch.stack(normals, dim=0)  # [B,3,H,W]
+        depth_image = torch.cat([depth_image, normals], dim=1)  # [B,4,H,W]
+        assert depth_image.shape[1] == 4
+
         # Extract depth features
         depth_features = self.conv_layers(depth_image)  # (B, 128, 16, 8)
         depth_features = self.global_pool(depth_features)  # (B, 128, 1, 1)
