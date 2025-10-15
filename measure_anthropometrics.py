@@ -17,27 +17,6 @@ def parse_arguments():
     )
 
     parser.add_argument(
-        "--ear-detector-path",
-        type=str,
-        default="./outputs/ear_detection_model.pt",
-        help="Path to the ear detection model (default: ./outputs/ear_detection_model.pt)",
-    )
-
-    parser.add_argument(
-        "--ear-keypoint-model-path",
-        type=str,
-        default="./outputs/ear_keypoint_detection_model.pt",
-        help="Path to the ear keypoint detection model (default: ./outputs/ear_keypoint_detection_model.pt)",
-    )
-
-    parser.add_argument(
-        "--head-keypoint-model-path",
-        type=str,
-        default="./outputs/head_keypoint_detection_model.pt",
-        help="Path to the head keypoint detection model (default: ./outputs/head_keypoint_detection_model.pt)",
-    )
-
-    parser.add_argument(
         "--images-root",
         type=str,
         default="./data/images",
@@ -61,7 +40,7 @@ def parse_arguments():
     parser.add_argument(
         "--output-file",
         type=str,
-        default="./results_e2e.jsonl",
+        default="./ensemble_results_e2e.jsonl",
         help="Output file path for results (default: ./results_e2e.jsonl)",
     )
 
@@ -84,21 +63,26 @@ def main():
         images_root=args.images_root,
         anthropometrics_path=args.anthropometrics_path,
         front_images_path=args.front_images_path,
-        image_set=InputImageSet.FRONT_LEFT_RIGHT,
+        image_set=InputImageSet.FULL,
     )
 
     # Initialize extractor with model paths from arguments
     extractor = Extractor(
         seed=args.seed,
-        ear_detector_path=args.ear_detector_path,
-        ear_keypoint_model_path=args.ear_keypoint_model_path,
-        head_keypoint_model_path=args.head_keypoint_model_path,
     )
+    
+    test_set = ['P0129', 'P0045', 'P0092', 'P0050', 'P0078', 'P0042', 'P0054', 'P0075', 'P0014', 'P0089']
+
 
     # Process dataset
     for image_paths, anthropometrics in dataset:
-        anthropometrics_extracted = extractor.extract(image_paths)
         subject = image_paths[0].parent.name
+        print("subject: ", subject)
+        
+        if subject not in test_set:
+            continue
+        
+        anthropometrics_extracted = extractor.extract(image_paths)
 
         with open(args.output_file, "a") as f:
             result = {
