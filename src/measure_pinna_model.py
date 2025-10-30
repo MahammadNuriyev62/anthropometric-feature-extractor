@@ -128,12 +128,14 @@ class DepthBlock(nn.Module):
         return out
 
 class DepthPinnaNet(nn.Module):
-    def __init__(self, num_outputs=5):
+    def __init__(self, input_channels=4, num_outputs=5):
         super().__init__()
+        
+        self.input_channels = input_channels
 
         # Stem: 1 -> 32 channels
         self.stem = nn.Sequential(
-            nn.Conv2d(4, 32, kernel_size=7, stride=2, padding=3, bias=False),  # S5: 4 channels (D+N)
+            nn.Conv2d(input_channels, 32, kernel_size=7, stride=2, padding=3, bias=False),  # S5: 4 channels (D+N)
             nn.BatchNorm2d(32),
             nn.ReLU(inplace=True),
         )
@@ -196,17 +198,18 @@ class DepthPinnaNet(nn.Module):
         intrinsics_norm = camera_intrinsics / torch.tensor([1000.0, 1000.0, 100.0, 100.0],
                                                             device=depth_image.device)
         
-        B = depth_image.shape[0]
-        
-        normals = []
-        for b in range(B):
-            norm = compute_normals_from_depth(
-                depth_image[b], camera_intrinsics[b]
-            )  # [3,H,W]
-            normals.append(norm)
-        normals = torch.stack(normals, dim=0)  # [B,3,H,W]
-        depth_image = torch.cat([depth_image, normals], dim=1)  # [B,4,H,W]
-        assert depth_image.shape[1] == 4
+        if self.input_channels == 4:        
+            B = depth_image.shape[0]
+            
+            normals = []
+            for b in range(B):
+                norm = compute_normals_from_depth(
+                    depth_image[b], camera_intrinsics[b]
+                )  # [3,H,W]
+                normals.append(norm)
+            normals = torch.stack(normals, dim=0)  # [B,3,H,W]
+            depth_image = torch.cat([depth_image, normals], dim=1)  # [B,4,H,W]
+            assert depth_image.shape[1] == 4
 
         # Depth feature extraction with FiLM conditioning
         x = self.stem(depth_image)
