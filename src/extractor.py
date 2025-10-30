@@ -7,7 +7,6 @@ from ultralytics import YOLO
 from ultralytics.engine.results import Results
 import cv2
 from src.heic_3d_image import Heic3DImage
-from src.measure_head_model import DepthHeadModel
 from src.measure_pinna_model import DepthPinnaNet
 from .anthropometrics_extractor import AnthropometricsExtractor
 from src.globals import ANTHROPOMETRICS_MEAN
