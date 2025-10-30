@@ -95,10 +95,10 @@ The full **Extractor** pipeline combines these components. To handle both ears w
 | Pinna RGB Crop | Pinna Depth Crop | Head RGB Crop | Head Depth Crop |
 | :---: | :---: | :---: | :---: |
 |  |  |  |  |
-| ![Pinna RGB image after cropping](img/pinna_rgb.png) | ![Pinna depth image after cropping](img/pinna_depth.png) | ![Head RGB image after cropping](img/head_rgb.png) | ![Head depth image after cropping](img/head_depth.png) |
+| <img src="img/pinna_rgb.png" alt="Pinna RGB image after cropping" width="200"> | <img src="img/pinna_depth.png" alt="Pinna depth image after cropping" width="200"> | <img src="img/head_rgb.png" alt="Head RGB image after cropping" width="200"> | <img src="img/head_depth.png" alt="Head depth image after cropping" width="200"> |
 
-&lt;details&gt;
-&lt;summary&gt;&lt;b&gt;View Complete Extraction Pseudocode (Algorithm 3)&lt;/b&gt;&lt;/summary&gt;
+<details>
+<summary><b>View Complete Extraction Pseudocode (Algorithm 3)</b></summary>
 
 ### Complete feature extraction algorithm:
 
@@ -114,6 +114,8 @@ Output: 11 features F
 6.  F <- [f_head, f_left, f_right]
 7.  Return F
 ```
+
+</details>
 
 ## Mathematical Foundation
 
