@@ -47,6 +47,13 @@ class Extractor(AnthropometricsExtractor):
             "ensemble_ckpts/4.pth",
             "ensemble_ckpts/5.pth",
             ],
+        head_model_paths = [
+            "head_ensemble_ckpts/1.pth",
+            "head_ensemble_ckpts/2.pth",
+            "head_ensemble_ckpts/3.pth",
+            "head_ensemble_ckpts/4.pth",
+            "head_ensemble_ckpts/5.pth",
+            ],
         **kwargs: Any,
     ) -> None:
         super().__init__()
@@ -60,6 +67,7 @@ class Extractor(AnthropometricsExtractor):
         self.ear_detector = YOLO(ear_detector_path).to(device)
         self.head_detector = YOLO(head_detector_path).to(device)
         self.measure_pinna_models: List[DepthPinnaNet] = []
+        self.measure_head_models: List[DepthPinnaNet] = []
         for path in pinna_model_paths:
             model = DepthPinnaNet().to(device)
             model.load_state_dict(
@@ -67,13 +75,16 @@ class Extractor(AnthropometricsExtractor):
             )
             model.eval()
             self.measure_pinna_models.append(model)
-        self.measure_head_model = DepthHeadModel().to(device)
-        self.measure_head_model.load_state_dict(
-            torch.load(head_model_path, map_location=device, weights_only=True)
-        )
+        for path in head_model_paths:
+            model = DepthPinnaNet(input_channels=1, num_outputs=1).to(device)
+            model.load_state_dict(
+                torch.load(path, map_location=device, weights_only=True)
+            )
+            model.eval()
+            self.measure_head_models.append(model)
+
         self.ear_detector.eval()
         self.head_detector.eval()
-        self.measure_head_model.eval()
 
     def extract(self, image_paths: Tuple[Path, ...]) -> npt.NDArray[np.float32]:
         """
@@ -91,17 +102,17 @@ class Extractor(AnthropometricsExtractor):
         print("Right ear measurements:", right_measurements)
         left_measurements = self.detect_ear_measurements(left_image)
         print("Left ear measurements:", left_measurements)
-        # head_measurements = self.detect_head_measurements(front_image)
-        # print("Head measurements:", head_measurements)
+        head_measurements = self.detect_head_measurements(front_image)
+        print("Head measurements:", head_measurements)
 
         left_measurements_flat = np.array(left_measurements).flatten()
         right_measurements_flat = np.array(right_measurements).flatten()
-        # head_measurements_flat = np.array(head_measurements).flatten()
+        head_measurements_flat = np.array(head_measurements).flatten()
 
         result: npt.NDArray[np.float32] = np.concatenate(
             [
-                ANTHROPOMETRICS_MEAN[0:1],  # Use mean head measurement as placeholder
-                # head_measurements_flat,
+                # ANTHROPOMETRICS_MEAN[0:1],  # Use mean head measurement as placeholder
+                head_measurements_flat,
                 left_measurements_flat,
                 right_measurements_flat,
             ],
@@ -241,13 +252,11 @@ class Extractor(AnthropometricsExtractor):
             .unsqueeze(0)
             .to(self.device)
         )
-
+    
         with torch.no_grad():
-            measurements_tensor: torch.Tensor = self.measure_head_model(
-                depth_tensor, intrinsics_tensor
-            )
-            measurements = measurements_tensor.squeeze(0).cpu().numpy()  # [5]
-            return measurements
+            all_measurements = np.array([
+                model(depth_tensor, intrinsics_tensor).squeeze(0).cpu() for model in self.measure_head_models])
+            return np.mean(all_measurements, axis=0) # [5]
 
         return ANTHROPOMETRICS_MEAN[0:1]
 
