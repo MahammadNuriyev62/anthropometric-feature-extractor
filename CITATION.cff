@@ -1,0 +1,8 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+authors:
+  - family-names: Petkov, Nuriyev
+    given-names: Petko, Mahammad
+title: "Depth-Based Anthropometric Feature Estimation: A Two-Stage Detection and Regression Approach"
+date-released: 2024-10-15
+url: "https://gitfront.io/r/petkopetkov/WQzC2viNos5h/anthropometric-data-extraction/"
