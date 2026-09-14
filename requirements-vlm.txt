@@ -1,0 +1,10 @@
+accelerate>=1.2,<2
+jinja2>=3.1,<4
+numpy>=1.24,<1.25
+pillow>=11.1,<13
+pillow-heif>=0.20,<2
+scikit-learn>=1.2,<2
+torch>=2.1
+torchvision>=0.16
+transformers>=4.49,<5
+trl>=0.16,<1

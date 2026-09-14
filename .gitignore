@@ -2,3 +2,6 @@
 *.HEIC
 env
 __pycache__/
+outputs/
+data/rgbd_cache_*/
+artifacts/rgbd_dino_best/model.safetensors
